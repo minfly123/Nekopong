@@ -319,7 +319,17 @@ private fun EditorScreen(
     onAdd: (String) -> Unit, onImportImage: () -> Unit, onChange: (MotionLayer) -> Unit, onDelete: (Int) -> Unit,
     onAddKeyframe: (Int) -> Unit, onRemoveKeyframe: (Int) -> Unit,
     onSave: () -> Unit, onExport: () -> Unit
-) {
+ ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val imageBitmaps = remember(layers.map { it.mediaUri }) {
+        layers.mapNotNull { layer ->
+            layer.mediaUri?.let { uri ->
+                runCatching {
+                    context.contentResolver.openInputStream(Uri.parse(uri))?.use { BitmapFactory.decodeStream(it) }
+                }.getOrNull()?.let { uri to it }
+            }
+        }.toMap()
+    }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().height(58.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) }
@@ -340,12 +350,11 @@ private fun EditorScreen(
                     if (l.kind == "Text") {
                         drawContext.canvas.nativeCanvas.drawText(l.title, x, y, Paint(3).apply { color = l.color.toInt(); textSize = 26f * v.scale; alpha = (v.opacity * 255).roundToInt() })
                     } else if (l.kind == "Image" && l.mediaUri != null) {
-                        val bitmap = runCatching { context.contentResolver.openInputStream(Uri.parse(l.mediaUri))?.use { BitmapFactory.decodeStream(it) } }.getOrNull()
+                        val bitmap = imageBitmaps[l.mediaUri]
                         if (bitmap != null) {
                             val w = 100f * v.scale
                             val h = w * bitmap.height.toFloat() / bitmap.width.coerceAtLeast(1)
                             drawContext.canvas.nativeCanvas.drawBitmap(bitmap, null, RectF(x-w/2, y-h/2, x+w/2, y+h/2), Paint(3).apply { alpha = (v.opacity*255).roundToInt() })
-                            bitmap.recycle()
                         }
                     } else drawRoundRect(Color(l.color).copy(alpha = v.opacity), Offset(x - 34 * v.scale, y - 34 * v.scale), androidx.compose.ui.geometry.Size(68 * v.scale, 68 * v.scale), androidx.compose.ui.geometry.CornerRadius(12f))
                     if (l.id == selectedId) drawRoundRect(cyan, Offset(x - 45 * s, y - 45 * s), androidx.compose.ui.geometry.Size(90 * s, 90 * s), androidx.compose.ui.geometry.CornerRadius(5f), style = Stroke(2f))
