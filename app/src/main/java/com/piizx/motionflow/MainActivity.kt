@@ -13,6 +13,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -28,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import org.json.JSONArray
@@ -348,18 +352,20 @@ private fun EditorScreen(
                     val y = v.y * size.height
                     val s = v.scale
                     val a = v.opacity
-                    if (l.kind == "Text") {
-                        drawContext.canvas.nativeCanvas.drawText(l.title, x, y, Paint(3).apply { color = l.color.toInt(); textSize = 26f * v.scale; alpha = (v.opacity * 255).roundToInt() })
-                    } else if (l.kind == "Image" && l.mediaUri != null) {
-                        val bitmap = imageBitmaps[l.mediaUri]
-                        if (bitmap != null) {
-                            val w = 100f * v.scale
-                            val h = w * bitmap.height.toFloat() / bitmap.width.coerceAtLeast(1)
-                            drawContext.canvas.nativeCanvas.drawBitmap(bitmap, null, RectF(x-w/2, y-h/2, x+w/2, y+h/2), Paint(3).apply { alpha = (v.opacity*255).roundToInt() })
-                        }
-                    } else if (l.kind == "Circle") {
-                        drawCircle(Color(l.color).copy(alpha = v.opacity), radius = 34 * v.scale, center = Offset(x, y))
-                    } else drawRoundRect(Color(l.color).copy(alpha = v.opacity), Offset(x - 34 * v.scale, y - 34 * v.scale), androidx.compose.ui.geometry.Size(68 * v.scale, 68 * v.scale), androidx.compose.ui.geometry.CornerRadius(12f))
+                    rotate(degrees = v.rotation, pivot = Offset(x, y)) {
+                        if (l.kind == "Text") {
+                            drawContext.canvas.nativeCanvas.drawText(l.title, x, y, Paint(3).apply { color = l.color.toInt(); textSize = 26f * v.scale; alpha = (v.opacity * 255).roundToInt() })
+                        } else if (l.kind == "Image" && l.mediaUri != null) {
+                            val bitmap = imageBitmaps[l.mediaUri]
+                            if (bitmap != null) {
+                                val w = 100f * v.scale
+                                val h = w * bitmap.height.toFloat() / bitmap.width.coerceAtLeast(1)
+                                drawContext.canvas.nativeCanvas.drawBitmap(bitmap, null, RectF(x-w/2, y-h/2, x+w/2, y+h/2), Paint(3).apply { alpha = (v.opacity*255).roundToInt() })
+                            }
+                        } else if (l.kind == "Circle") {
+                            drawCircle(Color(l.color).copy(alpha = v.opacity), radius = 34 * v.scale, center = Offset(x, y))
+                        } else drawRoundRect(Color(l.color).copy(alpha = v.opacity), Offset(x - 34 * v.scale, y - 34 * v.scale), androidx.compose.ui.geometry.Size(68 * v.scale, 68 * v.scale), androidx.compose.ui.geometry.CornerRadius(12f))
+                    }
                     if (l.id == selectedId) drawRoundRect(cyan, Offset(x - 45 * s, y - 45 * s), androidx.compose.ui.geometry.Size(90 * s, 90 * s), androidx.compose.ui.geometry.CornerRadius(5f), style = Stroke(2f))
                 }
             }
@@ -397,13 +403,31 @@ private fun EditorScreen(
             layers.forEach { l ->
                 Row(Modifier.fillMaxWidth().height(39.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(l.title, Modifier.width(85.dp), fontSize = 10.sp, color = if (l.id == selectedId) cyan else Color.White, maxLines = 1)
-                    Box(Modifier.weight(1f).height(25.dp).background(Color(0xFF292442), RoundedCornerShape(5.dp)).border(1.dp, if (l.id == selectedId) violet else Color.Transparent, RoundedCornerShape(5.dp))) {
-                        Row(Modifier.fillMaxSize().padding(horizontal = 7.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            if (l.keyframes.isEmpty()) {
-                                Text("◆", color = violet, fontSize = 9.sp); Text("◆", color = cyan, fontSize = 9.sp)
-                            } else l.keyframes.forEach { f ->
-                                Text("◆", color = cyan, fontSize = 9.sp, modifier = Modifier.offset(x = (f.time * 100).dp))
+                    BoxWithConstraints(
+                        Modifier.weight(1f).height(25.dp)
+                            .background(Color(0xFF292442), RoundedCornerShape(5.dp))
+                            .border(1.dp, if (l.id == selectedId) violet else Color.Transparent, RoundedCornerShape(5.dp))
+                            .pointerInput(l.id) {
+                                detectTapGestures { point ->
+                                    onSelect(l.id)
+                                    if (size.width > 0) onSeek((point.x / size.width).coerceIn(0f, 1f))
+                                }
                             }
+                            .pointerInput(l.id) {
+                                detectDragGestures { change, _ ->
+                                    change.consume()
+                                    onSelect(l.id)
+                                    if (size.width > 0) onSeek((change.position.x / size.width).coerceIn(0f, 1f))
+                                }
+                            }
+                    ) {
+                        Box(Modifier.fillMaxHeight().width(1.dp).offset(x = (maxWidth * time).coerceAtMost(maxWidth - 1.dp)).background(cyan))
+                        if (l.keyframes.isEmpty()) {
+                            Text("◆", color = violet, fontSize = 9.sp, modifier = Modifier.align(Alignment.CenterStart).padding(start = 3.dp))
+                            Text("◆", color = cyan, fontSize = 9.sp, modifier = Modifier.align(Alignment.CenterEnd).padding(end = 3.dp))
+                        } else l.keyframes.forEach { f ->
+                            Text("◆", color = cyan, fontSize = 10.sp,
+                                modifier = Modifier.offset(x = (maxWidth * f.time - 5.dp).coerceIn(0.dp, (maxWidth - 10.dp).coerceAtLeast(0.dp))).align(Alignment.CenterStart))
                         }
                     }
                     IconButton(onClick = { onChange(l.copy(visible = !l.visible)) }, modifier = Modifier.size(28.dp)) {
