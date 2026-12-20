@@ -246,6 +246,8 @@ private fun MotionFlowApp() {
                                         alpha = (255 * v.opacity).roundToInt()
                                         textSize = 78f * v.scale
                                     }
+                                    val saveCount = canvas.save()
+                                    canvas.rotate(v.rotation, x, y)
                                     if (l.kind == "Text") canvas.drawText(l.title, x, y, p)
                                     else if (l.kind == "Image" && l.mediaUri != null) {
                                         val bitmap = runCatching { context.contentResolver.openInputStream(Uri.parse(l.mediaUri))?.use { BitmapFactory.decodeStream(it) } }.getOrNull()
@@ -257,6 +259,7 @@ private fun MotionFlowApp() {
                                         }
                                     } else if (l.kind == "Circle") canvas.drawCircle(x, y, 100f * v.scale, p)
                                     else canvas.drawRoundRect(x - 100 * v.scale, y - 100 * v.scale, x + 100 * v.scale, y + 100 * v.scale, 30f, 30f, p)
+                                    canvas.restoreToCount(saveCount)
                                 }
                                 val folder = File(context.getExternalFilesDir(null), "MotionFlow").apply { mkdirs() }
                                 File(folder, "Frame_" + System.currentTimeMillis() + ".png").outputStream().use {
