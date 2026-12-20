@@ -117,6 +117,17 @@ private fun MotionLayer.editAt(at: Float, transform: (MotionKeyframe) -> MotionK
 private fun MotionLayer.removeKeyframe(at: Float): MotionLayer =
     copy(keyframes = keyframes.filterNot { kotlin.math.abs(it.time - at) < .025f })
 
+private fun MotionLayer.moveKeyframe(from: Float, to: Float): MotionLayer {
+    val target = to.coerceIn(0f, 1f)
+    val moving = keyframes.minByOrNull { kotlin.math.abs(it.time - from) } ?: return this
+    if (kotlin.math.abs(moving.time - from) > .03f) return this
+    val adjusted = target.coerceIn(
+        (keyframes.filterNot { it == moving }.minOfOrNull { it.time }?.let { 0f } ?: 0f),
+        1f
+    )
+    return copy(keyframes = (keyframes.filterNot { it == moving } + moving.copy(time = adjusted)).sortedBy { it.time })
+}
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -212,6 +223,7 @@ private fun MotionFlowApp() {
                         onChange = { updated -> layers = layers.map { if (it.id == updated.id) updated else it } },
                         onAddKeyframe = { id -> layers = layers.map { if (it.id == id) it.putKeyframe(playhead) else it } },
                         onRemoveKeyframe = { id -> layers = layers.map { if (it.id == id) it.removeKeyframe(playhead) else it } },
+                        onMoveKeyframe = { id, from, to -> layers = layers.map { if (it.id == id) it.moveKeyframe(from, to) else it } },
                         onDelete = { id -> layers = layers.filterNot { it.id == id }; selectedId = layers.firstOrNull()?.id ?: -1 },
                         onSave = {
                             val root = JSONObject().put("name", projectName)
@@ -326,6 +338,7 @@ private fun EditorScreen(
     onBack: () -> Unit, onPlay: () -> Unit, onSeek: (Float) -> Unit, onSelect: (Int) -> Unit,
     onAdd: (String) -> Unit, onImportImage: () -> Unit, onChange: (MotionLayer) -> Unit, onDelete: (Int) -> Unit,
     onAddKeyframe: (Int) -> Unit, onRemoveKeyframe: (Int) -> Unit,
+    onMoveKeyframe: (Int, Float, Float) -> Unit,
     onSave: () -> Unit, onExport: () -> Unit
  ) {
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -430,7 +443,21 @@ private fun EditorScreen(
                             Text("◆", color = cyan, fontSize = 9.sp, modifier = Modifier.align(Alignment.CenterEnd).padding(end = 3.dp))
                         } else l.keyframes.forEach { f ->
                             Text("◆", color = cyan, fontSize = 10.sp,
-                                modifier = Modifier.offset(x = (maxWidth * f.time - 5.dp).coerceIn(0.dp, (maxWidth - 10.dp).coerceAtLeast(0.dp))).align(Alignment.CenterStart))
+                                modifier = Modifier
+                                    .offset(x = (maxWidth * f.time - 5.dp).coerceIn(0.dp, (maxWidth - 10.dp).coerceAtLeast(0.dp)))
+                                    .align(Alignment.CenterStart)
+                                    .pointerInput(l.id, f.time, maxWidth) {
+                                        var dragPx = 0f
+                                        detectDragGestures(
+                                            onDragStart = { dragPx = 0f },
+                                            onDrag = { change, amount ->
+                                                change.consume()
+                                                dragPx += amount.x
+                                                val trackPx = with(this) { maxWidth.toPx() }.coerceAtLeast(1f)
+                                                onMoveKeyframe(l.id, f.time, (f.time + dragPx / trackPx).coerceIn(0f, 1f))
+                                            }
+                                        )
+                                    })
                         }
                     }
                     IconButton(onClick = { onChange(l.copy(visible = !l.visible)) }, modifier = Modifier.size(28.dp)) {
