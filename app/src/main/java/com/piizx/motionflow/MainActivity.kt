@@ -233,7 +233,7 @@ private fun MotionFlowApp() {
                                 val bitmap = Bitmap.createBitmap(1080, 1920, Bitmap.Config.ARGB_8888)
                                 val canvas = NativeCanvas(bitmap)
                                 canvas.drawColor(android.graphics.Color.rgb(11, 13, 20))
-                                layers.forEach { l ->
+                                layers.filter { it.visible }.forEach { l ->
                                     val v = l.sample(playhead)
                                     val x = v.x * 1080
                                     val y = v.y * 1920
