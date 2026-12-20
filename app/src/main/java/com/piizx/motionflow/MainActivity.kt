@@ -383,7 +383,29 @@ private fun EditorScreen(
             IconButton(onClick = onExport) { Icon(Icons.Default.IosShare, null, tint = violet) }
         }
         Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 30.dp, vertical = 8.dp).background(Color(0xFF070910), RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
-            Canvas(Modifier.fillMaxSize()) {
+            Text(
+                "DRAG TO MOVE",
+                color = Color.White.copy(alpha = .28f),
+                fontSize = 8.sp,
+                letterSpacing = 1.5.sp,
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp)
+            )
+            Canvas(
+                Modifier.fillMaxSize().pointerInput(selectedId, time) {
+                    detectDragGestures { change, dragAmount ->
+                        change.consume()
+                        val layer = active ?: return@detectDragGestures
+                        val width = size.width.toFloat().coerceAtLeast(1f)
+                        val height = size.height.toFloat().coerceAtLeast(1f)
+                        onChange(layer.editAt(time) { frame ->
+                            frame.copy(
+                                x = (frame.x + dragAmount.x / width).coerceIn(0f, 1f),
+                                y = (frame.y + dragAmount.y / height).coerceIn(0f, 1f)
+                            )
+                        })
+                    }
+                }
+            ) {
                 drawRect(Color(0xFF101522))
                 for (i in 1..7) drawLine(Color(0xFF20283A), Offset(size.width * i / 8, 0f), Offset(size.width * i / 8, size.height), 1f)
                 layers.filter { it.visible && time >= it.startTime && time <= it.endTime }.forEach { l ->
