@@ -59,7 +59,9 @@ data class MotionLayer(
     val color: Long = 0xFF9B82FF,
     val keyframes: List<MotionKeyframe> = emptyList(),
     val mediaUri: String? = null,
-    val visible: Boolean = true
+    val visible: Boolean = true,
+    val startTime: Float = 0f,
+    val endTime: Float = 1f
 )
 
 private fun easeValue(t: Float, mode: String): Float {
@@ -198,7 +200,9 @@ private fun MotionFlowApp() {
                                             f.optString("easing", "Linear"))
                                     },
                                     o.optString("mediaUri", "").takeIf { it.isNotBlank() },
-                                    o.optBoolean("visible", true))
+                                    o.optBoolean("visible", true),
+                                    o.optDouble("startTime", 0.0).toFloat(),
+                                    o.optDouble("endTime", 1.0).toFloat())
                             }
                             selectedId = layers.firstOrNull()?.id ?: -1
                             nextId = (layers.maxOfOrNull { it.id } ?: 0) + 1
@@ -242,6 +246,7 @@ private fun MotionFlowApp() {
                                     .put("endRotation", l.endRotation).put("opacity", l.opacity)
                                     .put("endOpacity", l.endOpacity).put("color", l.color)
                                     .put("mediaUri", l.mediaUri ?: "").put("visible", l.visible)
+                                    .put("startTime", l.startTime).put("endTime", l.endTime)
                                     .put("keyframes", JSONArray().apply {
                                         l.keyframes.forEach { f -> put(JSONObject().put("time", f.time).put("x", f.x).put("y", f.y)
                                             .put("scale", f.scale).put("rotation", f.rotation).put("opacity", f.opacity).put("easing", f.easing)) }
@@ -256,7 +261,7 @@ private fun MotionFlowApp() {
                                 val bitmap = Bitmap.createBitmap(1080, 1920, Bitmap.Config.ARGB_8888)
                                 val canvas = NativeCanvas(bitmap)
                                 canvas.drawColor(android.graphics.Color.rgb(11, 13, 20))
-                                layers.filter { it.visible }.forEach { l ->
+                                layers.filter { it.visible && playhead >= it.startTime && playhead <= it.endTime }.forEach { l ->
                                     val v = l.sample(playhead)
                                     val x = v.x * 1080
                                     val y = v.y * 1920
@@ -369,7 +374,7 @@ private fun EditorScreen(
             Canvas(Modifier.fillMaxSize()) {
                 drawRect(Color(0xFF101522))
                 for (i in 1..7) drawLine(Color(0xFF20283A), Offset(size.width * i / 8, 0f), Offset(size.width * i / 8, size.height), 1f)
-                layers.filter { it.visible }.forEach { l ->
+                layers.filter { it.visible && time >= it.startTime && time <= it.endTime }.forEach { l ->
                     val v = l.sample(time)
                     val x = v.x * size.width
                     val y = v.y * size.height
@@ -444,6 +449,12 @@ private fun EditorScreen(
                                 }
                             }
                     ) {
+                        Box(
+                            Modifier.fillMaxHeight()
+                                .offset(x = maxWidth * l.startTime)
+                                .width(maxWidth * (l.endTime - l.startTime))
+                                .background(Color(0xFF51427D).copy(alpha = .65f), RoundedCornerShape(4.dp))
+                        )
                         Box(Modifier.fillMaxHeight().width(1.dp).offset(x = (maxWidth * time).coerceAtMost(maxWidth - 1.dp)).background(cyan))
                         if (l.keyframes.isEmpty()) {
                             Text("◆", color = violet, fontSize = 9.sp, modifier = Modifier.align(Alignment.CenterStart).padding(start = 3.dp))
@@ -491,6 +502,13 @@ private fun EditorScreen(
                 Property("Scale", current.scale, .1f, 3f) { v -> onChange(active.editAt(time) { it.copy(scale = v) }) }
                 Property("Rotation", current.rotation, -180f, 180f) { v -> onChange(active.editAt(time) { it.copy(rotation = v) }) }
                 Property("Opacity", current.opacity, 0f, 1f) { v -> onChange(active.editAt(time) { it.copy(opacity = v) }) }
+                Text("LAYER DURATION", fontSize = 10.sp, color = cyan, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
+                Property("In point", active.startTime, 0f, (active.endTime - .01f).coerceAtLeast(.01f)) { v ->
+                    onChange(active.copy(startTime = v.coerceAtMost(active.endTime - .01f)))
+                }
+                Property("Out point", active.endTime, (active.startTime + .01f).coerceAtMost(.99f), 1f) { v ->
+                    onChange(active.copy(endTime = v.coerceAtLeast(active.startTime + .01f)))
+                }
                 var easingMenu by remember(active.id) { mutableStateOf(false) }
                 Box {
                     OutlinedButton(onClick = { easingMenu = true }) { Text("Easing: ${current.easing}") }
