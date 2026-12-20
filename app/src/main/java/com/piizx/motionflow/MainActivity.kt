@@ -6,7 +6,7 @@ import android.graphics.Canvas as NativeCanvas
 import android.graphics.Paint
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.animation.core.withFrameNanos
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
