@@ -18,6 +18,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -528,9 +529,12 @@ private fun EditorScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("Color", fontSize = 10.sp, color = muted)
                         listOf(0xFFFFFFFF, 0xFF55D6E8, 0xFF9B82FF, 0xFFFFB86B, 0xFFFF6B8A, 0xFF9BE28C).forEach { swatch ->
-                            Box(Modifier.size(27.dp).background(Color(swatch), RoundedCornerShape(50)).border(if (active.color == swatch) 2.dp else 0.dp, Color.White, RoundedCornerShape(50))) {
-                                androidx.compose.foundation.clickable(onClick = { onChange(active.copy(color = swatch)) })
-                            }
+                            Box(
+                                Modifier.size(27.dp)
+                                    .background(Color(swatch), RoundedCornerShape(50))
+                                    .border(if (active.color == swatch) 2.dp else 0.dp, Color.White, RoundedCornerShape(50))
+                                    .clickable { onChange(active.copy(color = swatch)) }
+                            )
                         }
                     }
                 }
