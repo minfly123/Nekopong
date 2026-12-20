@@ -61,7 +61,10 @@ data class MotionLayer(
     val mediaUri: String? = null,
     val visible: Boolean = true,
     val startTime: Float = 0f,
-    val endTime: Float = 1f
+    val endTime: Float = 1f,
+    val textContent: String = title,
+    val fontSize: Float = 26f,
+    val textAlign: String = "Center"
 )
 
 private fun easeValue(t: Float, mode: String): Float {
@@ -202,7 +205,10 @@ private fun MotionFlowApp() {
                                     o.optString("mediaUri", "").takeIf { it.isNotBlank() },
                                     o.optBoolean("visible", true),
                                     o.optDouble("startTime", 0.0).toFloat(),
-                                    o.optDouble("endTime", 1.0).toFloat())
+                                    o.optDouble("endTime", 1.0).toFloat(),
+                                    o.optString("textContent", o.getString("title")),
+                                    o.optDouble("fontSize", 26.0).toFloat(),
+                                    o.optString("textAlign", "Center"))
                             }
                             selectedId = layers.firstOrNull()?.id ?: -1
                             nextId = (layers.maxOfOrNull { it.id } ?: 0) + 1
@@ -247,6 +253,7 @@ private fun MotionFlowApp() {
                                     .put("endOpacity", l.endOpacity).put("color", l.color)
                                     .put("mediaUri", l.mediaUri ?: "").put("visible", l.visible)
                                     .put("startTime", l.startTime).put("endTime", l.endTime)
+                                    .put("textContent", l.textContent).put("fontSize", l.fontSize).put("textAlign", l.textAlign)
                                     .put("keyframes", JSONArray().apply {
                                         l.keyframes.forEach { f -> put(JSONObject().put("time", f.time).put("x", f.x).put("y", f.y)
                                             .put("scale", f.scale).put("rotation", f.rotation).put("opacity", f.opacity).put("easing", f.easing)) }
@@ -272,7 +279,11 @@ private fun MotionFlowApp() {
                                     }
                                     val saveCount = canvas.save()
                                     canvas.rotate(v.rotation, x, y)
-                                    if (l.kind == "Text") canvas.drawText(l.title, x, y, p)
+                                    if (l.kind == "Text") {
+                                        p.textSize = l.fontSize * 3f * v.scale
+                                        p.textAlign = when (l.textAlign) { "Left" -> Paint.Align.LEFT; "Right" -> Paint.Align.RIGHT; else -> Paint.Align.CENTER }
+                                        canvas.drawText(l.textContent, x, y, p)
+                                    }
                                     else if (l.kind == "Image" && l.mediaUri != null) {
                                         val bitmap = runCatching { context.contentResolver.openInputStream(Uri.parse(l.mediaUri))?.use { BitmapFactory.decodeStream(it) } }.getOrNull()
                                         if (bitmap != null) {
@@ -382,7 +393,11 @@ private fun EditorScreen(
                     val a = v.opacity
                     rotate(degrees = v.rotation, pivot = Offset(x, y)) {
                         if (l.kind == "Text") {
-                            drawContext.canvas.nativeCanvas.drawText(l.title, x, y, Paint(3).apply { color = l.color.toInt(); textSize = 26f * v.scale; alpha = (v.opacity * 255).roundToInt() })
+                            drawContext.canvas.nativeCanvas.drawText(l.textContent, x, y, Paint(3).apply {
+                                color = l.color.toInt(); textSize = l.fontSize * v.scale
+                                textAlign = when (l.textAlign) { "Left" -> Paint.Align.LEFT; "Right" -> Paint.Align.RIGHT; else -> Paint.Align.CENTER }
+                                alpha = (v.opacity * 255).roundToInt()
+                            })
                         } else if (l.kind == "Image" && l.mediaUri != null) {
                             val bitmap = imageBitmaps[l.mediaUri]
                             if (bitmap != null) {
@@ -494,6 +509,31 @@ private fun EditorScreen(
             }
             Divider(color = Color(0xFF252B3A))
             if (active != null) Column(Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
+                if (active.kind == "Text") {
+                    Text("TYPOGRAPHY", fontSize = 10.sp, color = cyan, fontWeight = FontWeight.Bold)
+                    OutlinedTextField(
+                        value = active.textContent,
+                        onValueChange = { value -> onChange(active.copy(textContent = value)) },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Text content") },
+                        singleLine = true
+                    )
+                    Property("Font size", active.fontSize, 8f, 120f) { v -> onChange(active.copy(fontSize = v)) }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Align", fontSize = 10.sp, color = muted)
+                        listOf("Left", "Center", "Right").forEach { alignment ->
+                            FilterChip(selected = active.textAlign == alignment, onClick = { onChange(active.copy(textAlign = alignment)) }, label = { Text(alignment, fontSize = 10.sp) })
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Color", fontSize = 10.sp, color = muted)
+                        listOf(0xFFFFFFFF, 0xFF55D6E8, 0xFF9B82FF, 0xFFFFB86B, 0xFFFF6B8A, 0xFF9BE28C).forEach { swatch ->
+                            Box(Modifier.size(27.dp).background(Color(swatch), RoundedCornerShape(50)).border(if (active.color == swatch) 2.dp else 0.dp, Color.White, RoundedCornerShape(50))) {
+                                androidx.compose.foundation.clickable(onClick = { onChange(active.copy(color = swatch)) })
+                            }
+                        }
+                    }
+                }
                 Text("TRANSFORM", fontSize = 10.sp, color = cyan, fontWeight = FontWeight.Bold)
                 val current = active.sample(time)
                 Text("KEYFRAMES  ${active.keyframes.size}  ·  ${current.easing}", fontSize = 9.sp, color = muted)
