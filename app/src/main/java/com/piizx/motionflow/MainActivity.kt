@@ -36,14 +36,73 @@ private val violet = Color(0xFF9B82FF)
 private val cyan = Color(0xFF55D6E8)
 private val muted = Color(0xFF8C95A8)
 
+data class MotionKeyframe(
+    val time: Float, val x: Float, val y: Float, val scale: Float,
+    val rotation: Float, val opacity: Float, val easing: String = "Linear"
+)
+
 data class MotionLayer(
     val id: Int, val title: String, val kind: String,
     val x: Float = .5f, val y: Float = .5f, val endX: Float = .78f, val endY: Float = .35f,
     val scale: Float = 1f, val endScale: Float = 1.25f,
     val rotation: Float = 0f, val endRotation: Float = 18f,
     val opacity: Float = 1f, val endOpacity: Float = 1f,
-    val color: Long = 0xFF9B82FF
+    val color: Long = 0xFF9B82FF,
+    val keyframes: List<MotionKeyframe> = emptyList()
 )
+
+private fun easeValue(t: Float, mode: String): Float {
+    val v = t.coerceIn(0f, 1f)
+    return when (mode) {
+        "Ease In" -> v * v
+        "Ease Out" -> 1f - (1f - v) * (1f - v)
+        "Ease In Out" -> if (v < .5f) 2f * v * v else 1f - (-2f * v + 2f).let { it * it } / 2f
+        "Smooth" -> v * v * (3f - 2f * v)
+        "Back" -> { val s = 1.70158f; 1f + (s + 1f) * (v - 1f).let { it * it * it } + s * (v - 1f) * (v - 1f) }
+        else -> v
+    }
+}
+
+private fun MotionLayer.sample(at: Float): MotionKeyframe {
+    if (keyframes.isEmpty()) {
+        val t = at.coerceIn(0f, 1f)
+        return MotionKeyframe(t, x + (endX - x) * t, y + (endY - y) * t,
+            scale + (endScale - scale) * t, rotation + (endRotation - rotation) * t,
+            opacity + (endOpacity - opacity) * t)
+    }
+    val frames = keyframes.sortedBy { it.time }
+    if (at <= frames.first().time) return frames.first()
+    if (at >= frames.last().time) return frames.last()
+    val pair = frames.zipWithNext().first { at >= it.first.time && at <= it.second.time }
+    val a = pair.first
+    val b = pair.second
+    val raw = ((at - a.time) / (b.time - a.time).coerceAtLeast(.0001f)).coerceIn(0f, 1f)
+    val t = easeValue(raw, a.easing)
+    fun mix(v1: Float, v2: Float) = v1 + (v2 - v1) * t
+    return MotionKeyframe(at, mix(a.x,b.x), mix(a.y,b.y), mix(a.scale,b.scale),
+        mix(a.rotation,b.rotation), mix(a.opacity,b.opacity), a.easing)
+}
+
+private fun MotionLayer.putKeyframe(at: Float): MotionLayer {
+    val frame = sample(at).copy(time = at.coerceIn(0f, 1f))
+    val next = keyframes.filterNot { kotlin.math.abs(it.time - frame.time) < .015f } + frame
+    return copy(keyframes = next.sortedBy { it.time })
+}
+
+private fun MotionLayer.editAt(at: Float, transform: (MotionKeyframe) -> MotionKeyframe): MotionLayer {
+    if (keyframes.isEmpty()) {
+        val v = transform(sample(at))
+        return copy(x=v.x, y=v.y, scale=v.scale, rotation=v.rotation, opacity=v.opacity,
+            endX=v.x, endY=v.y, endScale=v.scale, endRotation=v.rotation, endOpacity=v.opacity)
+    }
+    val current = keyframes.firstOrNull { kotlin.math.abs(it.time - at) < .015f }
+    val base = current ?: sample(at).copy(time = at.coerceIn(0f, 1f))
+    val updated = transform(base).copy(time = base.time)
+    return copy(keyframes = (keyframes.filterNot { kotlin.math.abs(it.time - base.time) < .015f } + updated).sortedBy { it.time })
+}
+
+private fun MotionLayer.removeKeyframe(at: Float): MotionLayer =
+    copy(keyframes = keyframes.filterNot { kotlin.math.abs(it.time - at) < .025f })
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -99,7 +158,14 @@ private fun MotionFlowApp() {
                                     o.optDouble("scale", 1.0).toFloat(), o.optDouble("endScale", 1.25).toFloat(),
                                     o.optDouble("rotation", 0.0).toFloat(), o.optDouble("endRotation", 18.0).toFloat(),
                                     o.optDouble("opacity", 1.0).toFloat(), o.optDouble("endOpacity", 1.0).toFloat(),
-                                    o.optLong("color", 0xFF9B82FF))
+                                    o.optLong("color", 0xFF9B82FF),
+                                    (0 until (o.optJSONArray("keyframes")?.length() ?: 0)).map { k ->
+                                        val f = o.getJSONArray("keyframes").getJSONObject(k)
+                                        MotionKeyframe(f.optDouble("time", 0.0).toFloat(), f.optDouble("x", .5).toFloat(),
+                                            f.optDouble("y", .5).toFloat(), f.optDouble("scale", 1.0).toFloat(),
+                                            f.optDouble("rotation", 0.0).toFloat(), f.optDouble("opacity", 1.0).toFloat(),
+                                            f.optString("easing", "Linear"))
+                                    })
                             }
                             selectedId = layers.firstOrNull()?.id ?: -1
                             nextId = (layers.maxOfOrNull { it.id } ?: 0) + 1
@@ -121,6 +187,8 @@ private fun MotionFlowApp() {
                             nextId++; layers = layers + layer; selectedId = layer.id
                         },
                         onChange = { updated -> layers = layers.map { if (it.id == updated.id) updated else it } },
+                        onAddKeyframe = { id -> layers = layers.map { if (it.id == id) it.putKeyframe(playhead) else it } },
+                        onRemoveKeyframe = { id -> layers = layers.map { if (it.id == id) it.removeKeyframe(playhead) else it } },
                         onDelete = { id -> layers = layers.filterNot { it.id == id }; selectedId = layers.firstOrNull()?.id ?: -1 },
                         onSave = {
                             val root = JSONObject().put("name", projectName)
@@ -130,7 +198,11 @@ private fun MotionFlowApp() {
                                     .put("x", l.x).put("y", l.y).put("endX", l.endX).put("endY", l.endY)
                                     .put("scale", l.scale).put("endScale", l.endScale).put("rotation", l.rotation)
                                     .put("endRotation", l.endRotation).put("opacity", l.opacity)
-                                    .put("endOpacity", l.endOpacity).put("color", l.color))
+                                    .put("endOpacity", l.endOpacity).put("color", l.color)
+                                    .put("keyframes", JSONArray().apply {
+                                        l.keyframes.forEach { f -> put(JSONObject().put("time", f.time).put("x", f.x).put("y", f.y)
+                                            .put("scale", f.scale).put("rotation", f.rotation).put("opacity", f.opacity).put("easing", f.easing)) }
+                                    }))
                             }
                             root.put("layers", array)
                             val safeName = projectName.replace(Regex("[^A-Za-z0-9_-]"), "_")
@@ -142,12 +214,13 @@ private fun MotionFlowApp() {
                                 val canvas = NativeCanvas(bitmap)
                                 canvas.drawColor(android.graphics.Color.rgb(11, 13, 20))
                                 layers.forEach { l ->
-                                    val x = (l.x + (l.endX - l.x) * playhead) * 1080
-                                    val y = (l.y + (l.endY - l.y) * playhead) * 1920
+                                    val v = l.sample(playhead)
+                                    val x = v.x * 1080
+                                    val y = v.y * 1920
                                     val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                                         color = l.color.toInt()
-                                        alpha = (255 * (l.opacity + (l.endOpacity - l.opacity) * playhead)).roundToInt()
-                                        textSize = 78f
+                                        alpha = (255 * v.opacity).roundToInt()
+                                        textSize = 78f * v.scale
                                     }
                                     if (l.kind == "Text") canvas.drawText(l.title, x, y, p)
                                     else canvas.drawRoundRect(x - 100, y - 100, x + 100, y + 100, 30f, 30f, p)
@@ -216,6 +289,7 @@ private fun EditorScreen(
     name: String, layers: List<MotionLayer>, selectedId: Int, active: MotionLayer?, time: Float, playing: Boolean,
     onBack: () -> Unit, onPlay: () -> Unit, onSeek: (Float) -> Unit, onSelect: (Int) -> Unit,
     onAdd: (String) -> Unit, onChange: (MotionLayer) -> Unit, onDelete: (Int) -> Unit,
+    onAddKeyframe: (Int) -> Unit, onRemoveKeyframe: (Int) -> Unit,
     onSave: () -> Unit, onExport: () -> Unit
 ) {
     Column(Modifier.fillMaxSize()) {
@@ -234,9 +308,10 @@ private fun EditorScreen(
                     val y = (l.y + (l.endY - l.y) * time) * size.height
                     val s = l.scale + (l.endScale - l.scale) * time
                     val a = l.opacity + (l.endOpacity - l.opacity) * time
+                    val v = l.sample(time)
                     if (l.kind == "Text") {
-                        drawContext.canvas.nativeCanvas.drawText(l.title, x, y, Paint(3).apply { color = l.color.toInt(); textSize = 26f * s; alpha = (a * 255).roundToInt() })
-                    } else drawRoundRect(Color(l.color).copy(alpha = a), Offset(x - 34 * s, y - 34 * s), androidx.compose.ui.geometry.Size(68 * s, 68 * s), androidx.compose.ui.geometry.CornerRadius(12f))
+                        drawContext.canvas.nativeCanvas.drawText(l.title, x, y, Paint(3).apply { color = l.color.toInt(); textSize = 26f * v.scale; alpha = (v.opacity * 255).roundToInt() })
+                    } else drawRoundRect(Color(l.color).copy(alpha = v.opacity), Offset(x - 34 * v.scale, y - 34 * v.scale), androidx.compose.ui.geometry.Size(68 * v.scale, 68 * v.scale), androidx.compose.ui.geometry.CornerRadius(12f))
                     if (l.id == selectedId) drawRoundRect(cyan, Offset(x - 45 * s, y - 45 * s), androidx.compose.ui.geometry.Size(90 * s, 90 * s), androidx.compose.ui.geometry.CornerRadius(5f), style = Stroke(2f))
                 }
             }
@@ -257,6 +332,12 @@ private fun EditorScreen(
                         Icon(Icons.Default.Add, null, Modifier.size(14.dp)); Text(type, fontSize = 11.sp)
                     }
                 }
+                OutlinedButton(onClick = { active?.let { onAddKeyframe(it.id) } }, enabled = active != null, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)) {
+                    Icon(Icons.Default.Add, null, Modifier.size(14.dp)); Text("Keyframe", fontSize = 11.sp)
+                }
+                OutlinedButton(onClick = { active?.let { onRemoveKeyframe(it.id) } }, enabled = active?.keyframes?.isNotEmpty() == true, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)) {
+                    Icon(Icons.Default.Remove, null, Modifier.size(14.dp)); Text("Remove key", fontSize = 11.sp)
+                }
                 OutlinedButton(onClick = { onDelete(selectedId) }, enabled = active != null, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)) {
                     Icon(Icons.Default.Delete, null, Modifier.size(14.dp)); Text("Delete", fontSize = 11.sp)
                 }
@@ -267,7 +348,11 @@ private fun EditorScreen(
                     Text(l.title, Modifier.width(85.dp), fontSize = 10.sp, color = if (l.id == selectedId) cyan else Color.White, maxLines = 1)
                     Box(Modifier.weight(1f).height(25.dp).background(Color(0xFF292442), RoundedCornerShape(5.dp)).border(1.dp, if (l.id == selectedId) violet else Color.Transparent, RoundedCornerShape(5.dp))) {
                         Row(Modifier.fillMaxSize().padding(horizontal = 7.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text("◆", color = violet, fontSize = 9.sp); Text("◆", color = cyan, fontSize = 9.sp)
+                            if (l.keyframes.isEmpty()) {
+                                Text("◆", color = violet, fontSize = 9.sp); Text("◆", color = cyan, fontSize = 9.sp)
+                            } else l.keyframes.forEach { f ->
+                                Text("◆", color = cyan, fontSize = 9.sp, modifier = Modifier.offset(x = (f.time * 100).dp))
+                            }
                         }
                     }
                     IconButton(onClick = { onSelect(l.id) }, modifier = Modifier.size(28.dp)) {
@@ -278,11 +363,28 @@ private fun EditorScreen(
             Divider(color = Color(0xFF252B3A))
             if (active != null) Column(Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
                 Text("TRANSFORM", fontSize = 10.sp, color = cyan, fontWeight = FontWeight.Bold)
-                Property("Position X", active.x, 0f, 1f) { onChange(active.copy(x = it)) }
-                Property("Position Y", active.y, 0f, 1f) { onChange(active.copy(y = it)) }
-                Property("Scale", active.scale, .1f, 3f) { onChange(active.copy(scale = it)) }
-                Property("Rotation", active.rotation, -180f, 180f) { onChange(active.copy(rotation = it)) }
-                Property("Opacity", active.opacity, 0f, 1f) { onChange(active.copy(opacity = it)) }
+                val current = active.sample(time)
+                Text("KEYFRAMES  ${active.keyframes.size}  ·  ${current.easing}", fontSize = 9.sp, color = muted)
+                Property("Position X", current.x, 0f, 1f) { v -> onChange(active.editAt(time) { it.copy(x = v) }) }
+                Property("Position Y", current.y, 0f, 1f) { v -> onChange(active.editAt(time) { it.copy(y = v) }) }
+                Property("Scale", current.scale, .1f, 3f) { v -> onChange(active.editAt(time) { it.copy(scale = v) }) }
+                Property("Rotation", current.rotation, -180f, 180f) { v -> onChange(active.editAt(time) { it.copy(rotation = v) }) }
+                Property("Opacity", current.opacity, 0f, 1f) { v -> onChange(active.editAt(time) { it.copy(opacity = v) }) }
+                var easingMenu by remember(active.id) { mutableStateOf(false) }
+                Box {
+                    OutlinedButton(onClick = { easingMenu = true }) { Text("Easing: ${current.easing}") }
+                    DropdownMenu(expanded = easingMenu, onDismissRequest = { easingMenu = false }) {
+                        listOf("Linear", "Ease In", "Ease Out", "Ease In Out", "Smooth", "Back").forEach { mode ->
+                            DropdownMenuItem(text = { Text(mode) }, onClick = {
+                                val frame = active.keyframes.minByOrNull { kotlin.math.abs(it.time - time) }
+                                if (frame != null && kotlin.math.abs(frame.time - time) < .025f) {
+                                    onChange(active.copy(keyframes = active.keyframes.map { if (it.time == frame.time) it.copy(easing = mode) else it }))
+                                }
+                                easingMenu = false
+                            })
+                        }
+                    }
+                }
             } else Text("Select a layer to edit.", color = muted, fontSize = 11.sp, modifier = Modifier.padding(16.dp))
         }
     }
