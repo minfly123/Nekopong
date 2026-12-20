@@ -1,0 +1,313 @@
+package com.piizx.motionflow
+
+import android.os.Bundle
+import android.graphics.Bitmap
+import android.graphics.Canvas as NativeCanvas
+import android.graphics.Paint
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.animation.core.withFrameNanos
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.*
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import kotlin.math.roundToInt
+
+private val bg = Color(0xFF0B0D14)
+private val panel = Color(0xFF151925)
+private val violet = Color(0xFF9B82FF)
+private val cyan = Color(0xFF55D6E8)
+private val muted = Color(0xFF8C95A8)
+
+data class MotionLayer(
+    val id: Int, val title: String, val kind: String,
+    val x: Float = .5f, val y: Float = .5f, val endX: Float = .78f, val endY: Float = .35f,
+    val scale: Float = 1f, val endScale: Float = 1.25f,
+    val rotation: Float = 0f, val endRotation: Float = 18f,
+    val opacity: Float = 1f, val endOpacity: Float = 1f,
+    val color: Long = 0xFF9B82FF
+)
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.statusBarColor = android.graphics.Color.rgb(11, 13, 20)
+        window.navigationBarColor = android.graphics.Color.rgb(11, 13, 20)
+        setContent { MotionFlowApp() }
+    }
+}
+
+@Composable
+private fun MotionFlowApp() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var editor by remember { mutableStateOf(false) }
+    var about by remember { mutableStateOf(false) }
+    var projectName by remember { mutableStateOf("Untitled Motion") }
+    var layers by remember { mutableStateOf(listOf(MotionLayer(1, "Shape 01", "Shape"))) }
+    var selectedId by remember { mutableIntStateOf(1) }
+    var nextId by remember { mutableIntStateOf(2) }
+    var playhead by remember { mutableFloatStateOf(0f) }
+    var playing by remember { mutableStateOf(false) }
+    LaunchedEffect(playing) {
+        var previous = 0L
+        while (playing) withFrameNanos { now ->
+            if (previous != 0L) {
+                playhead += (now - previous) / 5_000_000_000f
+                if (playhead >= 1f) { playhead = 0f; playing = false }
+            }
+            previous = now
+        }
+    }
+    MaterialTheme(colorScheme = darkColorScheme(background = bg, surface = panel, primary = violet, secondary = cyan)) {
+        Surface(Modifier.fillMaxSize(), color = bg) {
+            when {
+                about -> AboutScreen { about = false }
+                !editor -> HomeScreen(
+                    onNew = {
+                        projectName = "Untitled Motion"
+                        layers = listOf(MotionLayer(1, "Shape 01", "Shape"))
+                        selectedId = 1; nextId = 2; editor = true
+                    },
+                    onAbout = { about = true },
+                    onOpen = { filename ->
+                        runCatching {
+                            val root = JSONObject(File(context.filesDir, filename).readText())
+                            projectName = root.optString("name", "Untitled Motion")
+                            val array = root.getJSONArray("layers")
+                            layers = (0 until array.length()).map { i ->
+                                val o = array.getJSONObject(i)
+                                MotionLayer(o.getInt("id"), o.getString("title"), o.getString("kind"),
+                                    o.optDouble("x", .5).toFloat(), o.optDouble("y", .5).toFloat(),
+                                    o.optDouble("endX", .78).toFloat(), o.optDouble("endY", .35).toFloat(),
+                                    o.optDouble("scale", 1.0).toFloat(), o.optDouble("endScale", 1.25).toFloat(),
+                                    o.optDouble("rotation", 0.0).toFloat(), o.optDouble("endRotation", 18.0).toFloat(),
+                                    o.optDouble("opacity", 1.0).toFloat(), o.optDouble("endOpacity", 1.0).toFloat(),
+                                    o.optLong("color", 0xFF9B82FF))
+                            }
+                            selectedId = layers.firstOrNull()?.id ?: -1
+                            nextId = (layers.maxOfOrNull { it.id } ?: 0) + 1
+                            editor = true
+                        }
+                    }
+                )
+                else -> {
+                    val active = layers.firstOrNull { it.id == selectedId }
+                    EditorScreen(
+                        projectName, layers, selectedId, active, playhead, playing,
+                        onBack = { playing = false; editor = false },
+                        onPlay = { playing = !playing },
+                        onSeek = { playhead = it },
+                        onSelect = { selectedId = it },
+                        onAdd = { kind ->
+                            val layer = MotionLayer(nextId, kind + " " + nextId, kind,
+                                color = if (kind == "Text") 0xFF55D6E8 else 0xFF9B82FF)
+                            nextId++; layers = layers + layer; selectedId = layer.id
+                        },
+                        onChange = { updated -> layers = layers.map { if (it.id == updated.id) updated else it } },
+                        onDelete = { id -> layers = layers.filterNot { it.id == id }; selectedId = layers.firstOrNull()?.id ?: -1 },
+                        onSave = {
+                            val root = JSONObject().put("name", projectName)
+                            val array = JSONArray()
+                            layers.forEach { l ->
+                                array.put(JSONObject().put("id", l.id).put("title", l.title).put("kind", l.kind)
+                                    .put("x", l.x).put("y", l.y).put("endX", l.endX).put("endY", l.endY)
+                                    .put("scale", l.scale).put("endScale", l.endScale).put("rotation", l.rotation)
+                                    .put("endRotation", l.endRotation).put("opacity", l.opacity)
+                                    .put("endOpacity", l.endOpacity).put("color", l.color))
+                            }
+                            root.put("layers", array)
+                            val safeName = projectName.replace(Regex("[^A-Za-z0-9_-]"), "_")
+                            File(context.filesDir, safeName + ".motion").writeText(root.toString())
+                        },
+                        onExport = {
+                            runCatching {
+                                val bitmap = Bitmap.createBitmap(1080, 1920, Bitmap.Config.ARGB_8888)
+                                val canvas = NativeCanvas(bitmap)
+                                canvas.drawColor(android.graphics.Color.rgb(11, 13, 20))
+                                layers.forEach { l ->
+                                    val x = (l.x + (l.endX - l.x) * playhead) * 1080
+                                    val y = (l.y + (l.endY - l.y) * playhead) * 1920
+                                    val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                        color = l.color.toInt()
+                                        alpha = (255 * (l.opacity + (l.endOpacity - l.opacity) * playhead)).roundToInt()
+                                        textSize = 78f
+                                    }
+                                    if (l.kind == "Text") canvas.drawText(l.title, x, y, p)
+                                    else canvas.drawRoundRect(x - 100, y - 100, x + 100, y + 100, 30f, 30f, p)
+                                }
+                                val folder = File(context.getExternalFilesDir(null), "MotionFlow").apply { mkdirs() }
+                                File(folder, "Frame_" + System.currentTimeMillis() + ".png").outputStream().use {
+                                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+                                }
+                            }
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeScreen(onNew: () -> Unit, onAbout: () -> Unit, onOpen: (String) -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var projects by remember { mutableStateOf(emptyList<String>()) }
+    LaunchedEffect(Unit) { projects = context.filesDir.listFiles()?.filter { it.extension == "motion" }?.map { it.name } ?: emptyList() }
+    Column(Modifier.fillMaxSize().padding(22.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(44.dp).background(Brush.linearGradient(listOf(violet, cyan)), RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
+                Icon(Icons.Default.Timeline, null, tint = bg)
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text("MotionFlow", fontSize = 23.sp, fontWeight = FontWeight.Bold)
+                Text("MOTION DESIGN STUDIO", fontSize = 9.sp, color = muted, letterSpacing = 2.sp)
+            }
+            IconButton(onClick = onAbout) { Icon(Icons.Default.Info, null, tint = muted) }
+        }
+        Spacer(Modifier.height(40.dp))
+        Text("CREATE", color = cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+        Text("Bring ideas\nto motion.", fontSize = 36.sp, fontWeight = FontWeight.Bold, lineHeight = 40.sp)
+        Spacer(Modifier.height(22.dp))
+        Button(onClick = onNew, modifier = Modifier.fillMaxWidth().height(58.dp), shape = RoundedCornerShape(16.dp)) {
+            Icon(Icons.Default.Add, null); Spacer(Modifier.width(8.dp)); Text("New project", fontWeight = FontWeight.Bold)
+        }
+        Spacer(Modifier.height(30.dp))
+        Text("RECENT PROJECTS", fontSize = 11.sp, color = muted, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+        Spacer(Modifier.height(12.dp))
+        if (projects.isEmpty()) {
+            Box(Modifier.weight(1f).fillMaxWidth().background(panel, RoundedCornerShape(18.dp)), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(Icons.Default.Movie, null, tint = muted, modifier = Modifier.size(38.dp))
+                    Text("No projects yet", color = muted)
+                    Text("Your creations will appear here.", color = muted, fontSize = 12.sp)
+                }
+            }
+        } else projects.forEach { file ->
+            Card(onClick = { onOpen(file) }, colors = CardDefaults.cardColors(containerColor = panel), modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+                Row(Modifier.padding(15.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Movie, null, tint = violet); Spacer(Modifier.width(12.dp)); Text(file.removeSuffix(".motion"))
+                }
+            }
+        }
+        Text("A focused workspace for motion creators.", color = muted, fontSize = 11.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
+    }
+}
+
+@Composable
+private fun EditorScreen(
+    name: String, layers: List<MotionLayer>, selectedId: Int, active: MotionLayer?, time: Float, playing: Boolean,
+    onBack: () -> Unit, onPlay: () -> Unit, onSeek: (Float) -> Unit, onSelect: (Int) -> Unit,
+    onAdd: (String) -> Unit, onChange: (MotionLayer) -> Unit, onDelete: (Int) -> Unit,
+    onSave: () -> Unit, onExport: () -> Unit
+) {
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().height(58.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) }
+            Column(Modifier.weight(1f)) { Text(name, fontWeight = FontWeight.SemiBold); Text("1080 × 1920  •  30 FPS", fontSize = 9.sp, color = muted) }
+            IconButton(onClick = onSave) { Icon(Icons.Default.Save, null, tint = cyan) }
+            IconButton(onClick = onExport) { Icon(Icons.Default.IosShare, null, tint = violet) }
+        }
+        Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 30.dp, vertical = 8.dp).background(Color(0xFF070910), RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+            Canvas(Modifier.fillMaxSize()) {
+                drawRect(Color(0xFF101522))
+                for (i in 1..7) drawLine(Color(0xFF20283A), Offset(size.width * i / 8, 0f), Offset(size.width * i / 8, size.height), 1f)
+                layers.forEach { l ->
+                    val x = (l.x + (l.endX - l.x) * time) * size.width
+                    val y = (l.y + (l.endY - l.y) * time) * size.height
+                    val s = l.scale + (l.endScale - l.scale) * time
+                    val a = l.opacity + (l.endOpacity - l.opacity) * time
+                    if (l.kind == "Text") {
+                        drawContext.canvas.nativeCanvas.drawText(l.title, x, y, Paint(3).apply { color = l.color.toInt(); textSize = 26f * s; alpha = (a * 255).roundToInt() })
+                    } else drawRoundRect(Color(l.color).copy(alpha = a), Offset(x - 34 * s, y - 34 * s), androidx.compose.ui.geometry.Size(68 * s, 68 * s), androidx.compose.ui.geometry.CornerRadius(12f))
+                    if (l.id == selectedId) drawRoundRect(cyan, Offset(x - 45 * s, y - 45 * s), androidx.compose.ui.geometry.Size(90 * s, 90 * s), androidx.compose.ui.geometry.CornerRadius(5f), style = Stroke(2f))
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("00:" + (time * 5).toInt().toString().padStart(2, '0'), fontSize = 11.sp, color = cyan)
+            Spacer(Modifier.weight(1f))
+            IconButton(onClick = { onSeek(0f) }) { Icon(Icons.Default.SkipPrevious, null, tint = muted) }
+            IconButton(onClick = onPlay) { Icon(if (playing) Icons.Default.Pause else Icons.Default.PlayArrow, null, tint = violet, modifier = Modifier.size(32.dp)) }
+            IconButton(onClick = { onSeek(1f) }) { Icon(Icons.Default.SkipNext, null, tint = muted) }
+            Spacer(Modifier.weight(1f)); Text("5.0s", fontSize = 11.sp, color = muted)
+        }
+        Slider(value = time, onValueChange = onSeek, modifier = Modifier.padding(horizontal = 14.dp).height(28.dp), colors = SliderDefaults.colors(thumbColor = cyan, activeTrackColor = violet))
+        Column(Modifier.fillMaxWidth().background(panel).padding(top = 8.dp)) {
+            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("Text", "Shape").forEach { type ->
+                    OutlinedButton(onClick = { onAdd(type) }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)) {
+                        Icon(Icons.Default.Add, null, Modifier.size(14.dp)); Text(type, fontSize = 11.sp)
+                    }
+                }
+                OutlinedButton(onClick = { onDelete(selectedId) }, enabled = active != null, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)) {
+                    Icon(Icons.Default.Delete, null, Modifier.size(14.dp)); Text("Delete", fontSize = 11.sp)
+                }
+            }
+            Text("TIMELINE · 5 SECONDS", fontSize = 10.sp, color = muted, fontWeight = FontWeight.Bold, modifier = Modifier.padding(12.dp))
+            layers.forEach { l ->
+                Row(Modifier.fillMaxWidth().height(39.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(l.title, Modifier.width(85.dp), fontSize = 10.sp, color = if (l.id == selectedId) cyan else Color.White, maxLines = 1)
+                    Box(Modifier.weight(1f).height(25.dp).background(Color(0xFF292442), RoundedCornerShape(5.dp)).border(1.dp, if (l.id == selectedId) violet else Color.Transparent, RoundedCornerShape(5.dp))) {
+                        Row(Modifier.fillMaxSize().padding(horizontal = 7.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text("◆", color = violet, fontSize = 9.sp); Text("◆", color = cyan, fontSize = 9.sp)
+                        }
+                    }
+                    IconButton(onClick = { onSelect(l.id) }, modifier = Modifier.size(28.dp)) {
+                        Icon(if (l.id == selectedId) Icons.Default.RadioButtonChecked else Icons.Default.RadioButtonUnchecked, null, tint = cyan, modifier = Modifier.size(15.dp))
+                    }
+                }
+            }
+            Divider(color = Color(0xFF252B3A))
+            if (active != null) Column(Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
+                Text("TRANSFORM", fontSize = 10.sp, color = cyan, fontWeight = FontWeight.Bold)
+                Property("Position X", active.x, 0f, 1f) { onChange(active.copy(x = it)) }
+                Property("Position Y", active.y, 0f, 1f) { onChange(active.copy(y = it)) }
+                Property("Scale", active.scale, .1f, 3f) { onChange(active.copy(scale = it)) }
+                Property("Rotation", active.rotation, -180f, 180f) { onChange(active.copy(rotation = it)) }
+                Property("Opacity", active.opacity, 0f, 1f) { onChange(active.copy(opacity = it)) }
+            } else Text("Select a layer to edit.", color = muted, fontSize = 11.sp, modifier = Modifier.padding(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun Property(label: String, value: Float, min: Float, max: Float, onChange: (Float) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.width(75.dp), fontSize = 10.sp, color = muted)
+        Slider(value = value.coerceIn(min, max), onValueChange = onChange, valueRange = min..max, modifier = Modifier.weight(1f).height(25.dp), colors = SliderDefaults.colors(thumbColor = cyan, activeTrackColor = violet))
+        Text("%.2f".format(value), Modifier.width(38.dp), fontSize = 9.sp)
+    }
+}
+
+@Composable
+private fun AboutScreen(onBack: () -> Unit) {
+    Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
+        IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) }
+        Box(Modifier.size(70.dp).background(Brush.linearGradient(listOf(violet, cyan)), RoundedCornerShape(22.dp)), contentAlignment = Alignment.Center) {
+            Icon(Icons.Default.Timeline, null, tint = bg, modifier = Modifier.size(38.dp))
+        }
+        Text("MotionFlow", fontSize = 30.sp, fontWeight = FontWeight.Bold)
+        Text("Animate anything. Create anywhere.", color = cyan)
+        Text("A mobile-first motion design workspace for precise control over animated layers, timing and visual movement.", color = muted)
+        Text("VERSION  1.0.0", color = muted); Text("DEVELOPER  Piizx", color = muted)
+        Text("Built with Kotlin & Jetpack Compose.", fontSize = 11.sp, color = muted)
+    }
+}
