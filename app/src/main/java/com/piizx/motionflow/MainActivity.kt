@@ -224,6 +224,13 @@ private fun MotionFlowApp() {
                         onAddKeyframe = { id -> layers = layers.map { if (it.id == id) it.putKeyframe(playhead) else it } },
                         onRemoveKeyframe = { id -> layers = layers.map { if (it.id == id) it.removeKeyframe(playhead) else it } },
                         onMoveKeyframe = { id, from, to -> layers = layers.map { if (it.id == id) it.moveKeyframe(from, to) else it } },
+                        onMoveLayer = { id, direction ->
+                            val index = layers.indexOfFirst { it.id == id }
+                            val target = (index + direction).coerceIn(0, layers.lastIndex)
+                            if (index >= 0 && target != index) {
+                                layers = layers.toMutableList().apply { add(target, removeAt(index)) }
+                            }
+                        },
                         onDelete = { id -> layers = layers.filterNot { it.id == id }; selectedId = layers.firstOrNull()?.id ?: -1 },
                         onSave = {
                             val root = JSONObject().put("name", projectName)
@@ -338,7 +345,7 @@ private fun EditorScreen(
     onBack: () -> Unit, onPlay: () -> Unit, onSeek: (Float) -> Unit, onSelect: (Int) -> Unit,
     onAdd: (String) -> Unit, onImportImage: () -> Unit, onChange: (MotionLayer) -> Unit, onDelete: (Int) -> Unit,
     onAddKeyframe: (Int) -> Unit, onRemoveKeyframe: (Int) -> Unit,
-    onMoveKeyframe: (Int, Float, Float) -> Unit,
+    onMoveKeyframe: (Int, Float, Float) -> Unit, onMoveLayer: (Int, Int) -> Unit,
     onSave: () -> Unit, onExport: () -> Unit
  ) {
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -462,6 +469,12 @@ private fun EditorScreen(
                     }
                     IconButton(onClick = { onChange(l.copy(visible = !l.visible)) }, modifier = Modifier.size(28.dp)) {
                         Icon(if (l.visible) Icons.Default.Visibility else Icons.Default.VisibilityOff, null, tint = if (l.visible) muted else Color.DarkGray, modifier = Modifier.size(15.dp))
+                    }
+                    IconButton(onClick = { onMoveLayer(l.id, -1) }, modifier = Modifier.size(25.dp), enabled = layers.indexOf(l) > 0) {
+                        Icon(Icons.Default.KeyboardArrowUp, null, tint = muted, modifier = Modifier.size(17.dp))
+                    }
+                    IconButton(onClick = { onMoveLayer(l.id, 1) }, modifier = Modifier.size(25.dp), enabled = layers.indexOf(l) < layers.lastIndex) {
+                        Icon(Icons.Default.KeyboardArrowDown, null, tint = muted, modifier = Modifier.size(17.dp))
                     }
                     IconButton(onClick = { onSelect(l.id) }, modifier = Modifier.size(28.dp)) {
                         Icon(if (l.id == selectedId) Icons.Default.RadioButtonChecked else Icons.Default.RadioButtonUnchecked, null, tint = cyan, modifier = Modifier.size(15.dp))
