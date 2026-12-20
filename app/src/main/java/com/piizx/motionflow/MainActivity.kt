@@ -83,18 +83,20 @@ private fun MotionLayer.sample(at: Float): MotionKeyframe {
         mix(a.rotation,b.rotation), mix(a.opacity,b.opacity), a.easing)
 }
 
+private fun MotionLayer.initialFrames(): List<MotionKeyframe> = listOf(
+    MotionKeyframe(0f, x, y, scale, rotation, opacity),
+    MotionKeyframe(1f, endX, endY, endScale, endRotation, endOpacity)
+)
+
 private fun MotionLayer.putKeyframe(at: Float): MotionLayer {
-    val frame = sample(at).copy(time = at.coerceIn(0f, 1f))
-    val next = keyframes.filterNot { kotlin.math.abs(it.time - frame.time) < .015f } + frame
-    return copy(keyframes = next.sortedBy { it.time })
+    val seeded = if (keyframes.isEmpty()) copy(keyframes = initialFrames()) else this
+    val frame = seeded.sample(at).copy(time = at.coerceIn(0f, 1f))
+    val next = seeded.keyframes.filterNot { kotlin.math.abs(it.time - frame.time) < .015f } + frame
+    return seeded.copy(keyframes = next.sortedBy { it.time })
 }
 
 private fun MotionLayer.editAt(at: Float, transform: (MotionKeyframe) -> MotionKeyframe): MotionLayer {
-    if (keyframes.isEmpty()) {
-        val v = transform(sample(at))
-        return copy(x=v.x, y=v.y, scale=v.scale, rotation=v.rotation, opacity=v.opacity,
-            endX=v.x, endY=v.y, endScale=v.scale, endRotation=v.rotation, endOpacity=v.opacity)
-    }
+    if (keyframes.isEmpty()) return copy(keyframes = initialFrames()).editAt(at, transform)
     val current = keyframes.firstOrNull { kotlin.math.abs(it.time - at) < .015f }
     val base = current ?: sample(at).copy(time = at.coerceIn(0f, 1f))
     val updated = transform(base).copy(time = base.time)
@@ -304,11 +306,11 @@ private fun EditorScreen(
                 drawRect(Color(0xFF101522))
                 for (i in 1..7) drawLine(Color(0xFF20283A), Offset(size.width * i / 8, 0f), Offset(size.width * i / 8, size.height), 1f)
                 layers.forEach { l ->
-                    val x = (l.x + (l.endX - l.x) * time) * size.width
-                    val y = (l.y + (l.endY - l.y) * time) * size.height
-                    val s = l.scale + (l.endScale - l.scale) * time
-                    val a = l.opacity + (l.endOpacity - l.opacity) * time
                     val v = l.sample(time)
+                    val x = v.x * size.width
+                    val y = v.y * size.height
+                    val s = v.scale
+                    val a = v.opacity
                     if (l.kind == "Text") {
                         drawContext.canvas.nativeCanvas.drawText(l.title, x, y, Paint(3).apply { color = l.color.toInt(); textSize = 26f * v.scale; alpha = (v.opacity * 255).roundToInt() })
                     } else drawRoundRect(Color(l.color).copy(alpha = v.opacity), Offset(x - 34 * v.scale, y - 34 * v.scale), androidx.compose.ui.geometry.Size(68 * v.scale, 68 * v.scale), androidx.compose.ui.geometry.CornerRadius(12f))
