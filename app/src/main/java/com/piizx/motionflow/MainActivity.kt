@@ -251,7 +251,8 @@ private fun MotionFlowApp() {
                                             canvas.drawBitmap(bitmap, null, RectF(x-w/2, y-h/2, x+w/2, y+h/2), p)
                                             bitmap.recycle()
                                         }
-                                    } else canvas.drawRoundRect(x - 100, y - 100, x + 100, y + 100, 30f, 30f, p)
+                                    } else if (l.kind == "Circle") canvas.drawCircle(x, y, 100f * v.scale, p)
+                                    else canvas.drawRoundRect(x - 100 * v.scale, y - 100 * v.scale, x + 100 * v.scale, y + 100 * v.scale, 30f, 30f, p)
                                 }
                                 val folder = File(context.getExternalFilesDir(null), "MotionFlow").apply { mkdirs() }
                                 File(folder, "Frame_" + System.currentTimeMillis() + ".png").outputStream().use {
@@ -356,6 +357,8 @@ private fun EditorScreen(
                             val h = w * bitmap.height.toFloat() / bitmap.width.coerceAtLeast(1)
                             drawContext.canvas.nativeCanvas.drawBitmap(bitmap, null, RectF(x-w/2, y-h/2, x+w/2, y+h/2), Paint(3).apply { alpha = (v.opacity*255).roundToInt() })
                         }
+                    } else if (l.kind == "Circle") {
+                        drawCircle(Color(l.color).copy(alpha = v.opacity), radius = 34 * v.scale, center = Offset(x, y))
                     } else drawRoundRect(Color(l.color).copy(alpha = v.opacity), Offset(x - 34 * v.scale, y - 34 * v.scale), androidx.compose.ui.geometry.Size(68 * v.scale, 68 * v.scale), androidx.compose.ui.geometry.CornerRadius(12f))
                     if (l.id == selectedId) drawRoundRect(cyan, Offset(x - 45 * s, y - 45 * s), androidx.compose.ui.geometry.Size(90 * s, 90 * s), androidx.compose.ui.geometry.CornerRadius(5f), style = Stroke(2f))
                 }
@@ -372,7 +375,7 @@ private fun EditorScreen(
         Slider(value = time, onValueChange = onSeek, modifier = Modifier.padding(horizontal = 14.dp).height(28.dp), colors = SliderDefaults.colors(thumbColor = cyan, activeTrackColor = violet))
         Column(Modifier.fillMaxWidth().background(panel).padding(top = 8.dp)) {
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("Text", "Shape").forEach { type ->
+                listOf("Text", "Rectangle", "Circle").forEach { type ->
                     OutlinedButton(onClick = { onAdd(type) }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)) {
                         Icon(Icons.Default.Add, null, Modifier.size(14.dp)); Text(type, fontSize = 11.sp)
                     }
