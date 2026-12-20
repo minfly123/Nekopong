@@ -123,11 +123,11 @@ private fun MotionLayer.moveKeyframe(from: Float, to: Float): MotionLayer {
     val target = to.coerceIn(0f, 1f)
     val moving = keyframes.minByOrNull { kotlin.math.abs(it.time - from) } ?: return this
     if (kotlin.math.abs(moving.time - from) > .03f) return this
-    val adjusted = target.coerceIn(
-        (keyframes.filterNot { it == moving }.minOfOrNull { it.time }?.let { 0f } ?: 0f),
-        1f
-    )
-    return copy(keyframes = (keyframes.filterNot { it == moving } + moving.copy(time = adjusted)).sortedBy { it.time })
+    val others = keyframes.filterNot { it == moving }.sortedBy { it.time }
+    val lower = (others.lastOrNull { it.time < moving.time }?.time ?: 0f).let { if (it == 0f) 0f else it + .005f }
+    val upper = (others.firstOrNull { it.time > moving.time }?.time ?: 1f).let { if (it == 1f) 1f else it - .005f }
+    val adjusted = target.coerceIn(lower, upper.coerceAtLeast(lower))
+    return copy(keyframes = (others + moving.copy(time = adjusted)).sortedBy { it.time })
 }
 
 class MainActivity : ComponentActivity() {
