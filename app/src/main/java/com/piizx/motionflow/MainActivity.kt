@@ -4,8 +4,13 @@ import android.os.Bundle
 import android.graphics.Bitmap
 import android.graphics.Canvas as NativeCanvas
 import android.graphics.Paint
+import android.graphics.RectF
+import android.net.Uri
+import android.graphics.BitmapFactory
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -48,7 +53,9 @@ data class MotionLayer(
     val rotation: Float = 0f, val endRotation: Float = 18f,
     val opacity: Float = 1f, val endOpacity: Float = 1f,
     val color: Long = 0xFF9B82FF,
-    val keyframes: List<MotionKeyframe> = emptyList()
+    val keyframes: List<MotionKeyframe> = emptyList(),
+    val mediaUri: String? = null,
+    val visible: Boolean = true
 )
 
 private fun easeValue(t: Float, mode: String): Float {
@@ -126,6 +133,13 @@ private fun MotionFlowApp() {
     var nextId by remember { mutableIntStateOf(2) }
     var playhead by remember { mutableFloatStateOf(0f) }
     var playing by remember { mutableStateOf(false) }
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) runCatching {
+            context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            val layer = MotionLayer(nextId, "Image $nextId", "Image", mediaUri = uri.toString())
+            nextId++; layers = layers + layer; selectedId = layer.id
+        }
+    }
     LaunchedEffect(playing) {
         var previous = 0L
         while (playing) withFrameNanos { now ->
@@ -167,7 +181,9 @@ private fun MotionFlowApp() {
                                             f.optDouble("y", .5).toFloat(), f.optDouble("scale", 1.0).toFloat(),
                                             f.optDouble("rotation", 0.0).toFloat(), f.optDouble("opacity", 1.0).toFloat(),
                                             f.optString("easing", "Linear"))
-                                    })
+                                    },
+                                    o.optString("mediaUri", "").takeIf { it.isNotBlank() },
+                                    o.optBoolean("visible", true))
                             }
                             selectedId = layers.firstOrNull()?.id ?: -1
                             nextId = (layers.maxOfOrNull { it.id } ?: 0) + 1
@@ -183,6 +199,7 @@ private fun MotionFlowApp() {
                         onPlay = { playing = !playing },
                         onSeek = { playhead = it },
                         onSelect = { selectedId = it },
+                        onImportImage = { imagePicker.launch(arrayOf("image/*")) },
                         onAdd = { kind ->
                             val layer = MotionLayer(nextId, kind + " " + nextId, kind,
                                 color = if (kind == "Text") 0xFF55D6E8 else 0xFF9B82FF)
@@ -201,6 +218,7 @@ private fun MotionFlowApp() {
                                     .put("scale", l.scale).put("endScale", l.endScale).put("rotation", l.rotation)
                                     .put("endRotation", l.endRotation).put("opacity", l.opacity)
                                     .put("endOpacity", l.endOpacity).put("color", l.color)
+                                    .put("mediaUri", l.mediaUri ?: "").put("visible", l.visible)
                                     .put("keyframes", JSONArray().apply {
                                         l.keyframes.forEach { f -> put(JSONObject().put("time", f.time).put("x", f.x).put("y", f.y)
                                             .put("scale", f.scale).put("rotation", f.rotation).put("opacity", f.opacity).put("easing", f.easing)) }
@@ -225,7 +243,15 @@ private fun MotionFlowApp() {
                                         textSize = 78f * v.scale
                                     }
                                     if (l.kind == "Text") canvas.drawText(l.title, x, y, p)
-                                    else canvas.drawRoundRect(x - 100, y - 100, x + 100, y + 100, 30f, 30f, p)
+                                    else if (l.kind == "Image" && l.mediaUri != null) {
+                                        val bitmap = runCatching { context.contentResolver.openInputStream(Uri.parse(l.mediaUri))?.use { BitmapFactory.decodeStream(it) } }.getOrNull()
+                                        if (bitmap != null) {
+                                            val w = 320f * v.scale
+                                            val h = w * bitmap.height.toFloat() / bitmap.width.coerceAtLeast(1)
+                                            canvas.drawBitmap(bitmap, null, RectF(x-w/2, y-h/2, x+w/2, y+h/2), p)
+                                            bitmap.recycle()
+                                        }
+                                    } else canvas.drawRoundRect(x - 100, y - 100, x + 100, y + 100, 30f, 30f, p)
                                 }
                                 val folder = File(context.getExternalFilesDir(null), "MotionFlow").apply { mkdirs() }
                                 File(folder, "Frame_" + System.currentTimeMillis() + ".png").outputStream().use {
@@ -290,7 +316,7 @@ private fun HomeScreen(onNew: () -> Unit, onAbout: () -> Unit, onOpen: (String) 
 private fun EditorScreen(
     name: String, layers: List<MotionLayer>, selectedId: Int, active: MotionLayer?, time: Float, playing: Boolean,
     onBack: () -> Unit, onPlay: () -> Unit, onSeek: (Float) -> Unit, onSelect: (Int) -> Unit,
-    onAdd: (String) -> Unit, onChange: (MotionLayer) -> Unit, onDelete: (Int) -> Unit,
+    onAdd: (String) -> Unit, onImportImage: () -> Unit, onChange: (MotionLayer) -> Unit, onDelete: (Int) -> Unit,
     onAddKeyframe: (Int) -> Unit, onRemoveKeyframe: (Int) -> Unit,
     onSave: () -> Unit, onExport: () -> Unit
 ) {
@@ -305,7 +331,7 @@ private fun EditorScreen(
             Canvas(Modifier.fillMaxSize()) {
                 drawRect(Color(0xFF101522))
                 for (i in 1..7) drawLine(Color(0xFF20283A), Offset(size.width * i / 8, 0f), Offset(size.width * i / 8, size.height), 1f)
-                layers.forEach { l ->
+                layers.filter { it.visible }.forEach { l ->
                     val v = l.sample(time)
                     val x = v.x * size.width
                     val y = v.y * size.height
@@ -313,6 +339,14 @@ private fun EditorScreen(
                     val a = v.opacity
                     if (l.kind == "Text") {
                         drawContext.canvas.nativeCanvas.drawText(l.title, x, y, Paint(3).apply { color = l.color.toInt(); textSize = 26f * v.scale; alpha = (v.opacity * 255).roundToInt() })
+                    } else if (l.kind == "Image" && l.mediaUri != null) {
+                        val bitmap = runCatching { context.contentResolver.openInputStream(Uri.parse(l.mediaUri))?.use { BitmapFactory.decodeStream(it) } }.getOrNull()
+                        if (bitmap != null) {
+                            val w = 100f * v.scale
+                            val h = w * bitmap.height.toFloat() / bitmap.width.coerceAtLeast(1)
+                            drawContext.canvas.nativeCanvas.drawBitmap(bitmap, null, RectF(x-w/2, y-h/2, x+w/2, y+h/2), Paint(3).apply { alpha = (v.opacity*255).roundToInt() })
+                            bitmap.recycle()
+                        }
                     } else drawRoundRect(Color(l.color).copy(alpha = v.opacity), Offset(x - 34 * v.scale, y - 34 * v.scale), androidx.compose.ui.geometry.Size(68 * v.scale, 68 * v.scale), androidx.compose.ui.geometry.CornerRadius(12f))
                     if (l.id == selectedId) drawRoundRect(cyan, Offset(x - 45 * s, y - 45 * s), androidx.compose.ui.geometry.Size(90 * s, 90 * s), androidx.compose.ui.geometry.CornerRadius(5f), style = Stroke(2f))
                 }
@@ -333,6 +367,9 @@ private fun EditorScreen(
                     OutlinedButton(onClick = { onAdd(type) }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)) {
                         Icon(Icons.Default.Add, null, Modifier.size(14.dp)); Text(type, fontSize = 11.sp)
                     }
+                }
+                OutlinedButton(onClick = onImportImage, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)) {
+                    Icon(Icons.Default.Image, null, Modifier.size(14.dp)); Text("Image", fontSize = 11.sp)
                 }
                 OutlinedButton(onClick = { active?.let { onAddKeyframe(it.id) } }, enabled = active != null, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)) {
                     Icon(Icons.Default.Add, null, Modifier.size(14.dp)); Text("Keyframe", fontSize = 11.sp)
@@ -356,6 +393,9 @@ private fun EditorScreen(
                                 Text("◆", color = cyan, fontSize = 9.sp, modifier = Modifier.offset(x = (f.time * 100).dp))
                             }
                         }
+                    }
+                    IconButton(onClick = { onChange(l.copy(visible = !l.visible)) }, modifier = Modifier.size(28.dp)) {
+                        Icon(if (l.visible) Icons.Default.Visibility else Icons.Default.VisibilityOff, null, tint = if (l.visible) muted else Color.DarkGray, modifier = Modifier.size(15.dp))
                     }
                     IconButton(onClick = { onSelect(l.id) }, modifier = Modifier.size(28.dp)) {
                         Icon(if (l.id == selectedId) Icons.Default.RadioButtonChecked else Icons.Default.RadioButtonUnchecked, null, tint = cyan, modifier = Modifier.size(15.dp))
